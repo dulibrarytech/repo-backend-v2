@@ -6,11 +6,16 @@ const dip_store_default = require('./dip_store');
 
 const CHUNK_BYTES = 16384;
 const BUDGET_BYTES = 32 * 1024 * 1024;
-const TIMEOUT_MS = 60000;
+const TIMEOUT_MS = 180000;
 const WORKER_FILE = join(__dirname, 'pdf_pages_worker.js');
 
 function is_pdf_path(path) {
     return typeof path === 'string' && /\.pdf$/i.test(path);
+}
+
+function only_pdf(paths) {
+    const pdfs = new Set(paths.filter(is_pdf_path));
+    return pdfs.size === 1 ? [...pdfs][0] : null;
 }
 
 function start_worker({ path, length, store, budget_bytes, signal, out, finish }) {
@@ -45,9 +50,8 @@ function start_worker({ path, length, store, budget_bytes, signal, out, finish }
         else if (msg.type === 'pages') {
             if (Number.isSafeInteger(msg.pages) && msg.pages > 0) finish('OK', msg.pages);
             else finish('PARSE_ERROR');
-        } else if (msg.type === 'failed') {
-            finish(msg.name === 'PasswordException' ? 'ENCRYPTED' : 'PARSE_ERROR');
-        } else finish('ERROR');
+        } else if (msg.type === 'failed') finish('PARSE_ERROR');
+        else finish('ERROR');
     });
     worker.on('error', () => finish('ERROR'));
     worker.on('exit', () => finish('ERROR'));
@@ -57,14 +61,10 @@ function start_worker({ path, length, store, budget_bytes, signal, out, finish }
 async function count(path, options = {}) {
     const store = options.dip_store || dip_store_default;
     const out = { pages: null, bytes_read: 0, status: null };
-    if (!is_pdf_path(path)) return { ...out, status: 'NOT_PDF' };
     if (!store.is_configured()) return { ...out, status: 'NOT_CONFIGURED' };
-    if (options.signal && options.signal.aborted) return { ...out, status: 'ABORTED' };
 
     const controller = new AbortController();
-    const signal = options.signal
-        ? AbortSignal.any([options.signal, controller.signal])
-        : controller.signal;
+    const { signal } = controller;
     let worker = null;
     let done = null;
     const ended = new Promise((resolve) => {
@@ -77,8 +77,6 @@ async function count(path, options = {}) {
         controller.abort();
         done();
     };
-    const on_abort = () => finish('ABORTED');
-    if (options.signal) options.signal.addEventListener('abort', on_abort, { once: true });
     const timer = setTimeout(() => finish('TIMEOUT'), options.timeout_ms || TIMEOUT_MS);
 
     try {
@@ -105,7 +103,6 @@ async function count(path, options = {}) {
         return { ...out };
     } finally {
         clearTimeout(timer);
-        if (options.signal) options.signal.removeEventListener('abort', on_abort);
         controller.abort();
         if (worker) await worker.terminate().catch(() => {});
     }
@@ -114,6 +111,7 @@ async function count(path, options = {}) {
 module.exports = {
     count,
     is_pdf_path,
+    only_pdf,
     CHUNK_BYTES,
     BUDGET_BYTES,
     TIMEOUT_MS,

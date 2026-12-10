@@ -1,7 +1,5 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
-
 const HEADER = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
 
 function writer() {
@@ -166,66 +164,6 @@ function incremental(pages, added) {
     return w.bytes();
 }
 
-const PASSWORD_PAD = Buffer.from(
-    '28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a',
-    'hex'
-);
-
-function rc4(key, data) {
-    const s = Array.from({ length: 256 }, (_, i) => i);
-    let j = 0;
-    for (let i = 0; i < 256; i++) {
-        j = (j + s[i] + key[i % key.length]) & 255;
-        [s[i], s[j]] = [s[j], s[i]];
-    }
-    const out = Buffer.alloc(data.length);
-    let i = 0;
-    j = 0;
-    for (let k = 0; k < data.length; k++) {
-        i = (i + 1) & 255;
-        j = (j + s[i]) & 255;
-        [s[i], s[j]] = [s[j], s[i]];
-        out[k] = data[k] ^ s[(s[i] + s[j]) & 255];
-    }
-    return out;
-}
-
-function padded(password) {
-    return Buffer.concat([Buffer.from(password, 'latin1'), PASSWORD_PAD]).subarray(0, 32);
-}
-
-function md5(...parts) {
-    const h = createHash('md5');
-    for (const p of parts) h.update(p);
-    return h.digest();
-}
-
-function encrypted(pages, { user = 'secret', owner = 'owner' } = {}) {
-    const id = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
-    const flags = Buffer.alloc(4);
-    flags.writeInt32LE(-4);
-    const o = rc4(md5(padded(owner)).subarray(0, 5), padded(user));
-    const key = md5(padded(user), o, flags, id).subarray(0, 5);
-    const u = rc4(key, PASSWORD_PAD);
-    const w = writer();
-    w.put(HEADER);
-    w.obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
-    w.obj(2, `<< /Type /Pages /Kids [${kids(3, pages)}] /Count ${pages} >>`);
-    for (let i = 0; i < pages; i++) w.obj(3 + i, page(2));
-    const encrypt_num = 3 + pages;
-    w.obj(
-        encrypt_num,
-        `<< /Filter /Standard /V 1 /R 2 /O <${o.toString('hex')}> /U <${u.toString('hex')}> /P -4 >>`
-    );
-    const size = encrypt_num + 1;
-    const xref_at = w.length;
-    w.put(xref_table(w.offsets, size));
-    w.put(
-        `trailer\n<< /Size ${size} /Root 1 0 R /Encrypt ${encrypt_num} 0 R /ID [<${id.toString('hex')}> <${id.toString('hex')}>] >>\nstartxref\n${xref_at}\n%%EOF\n`
-    );
-    return w.bytes();
-}
-
 function corrupt(bytes = 4096) {
     return Buffer.concat([
         Buffer.from('%PDF-1.4\n'),
@@ -276,7 +214,6 @@ module.exports = {
     linearized,
     xref_stream,
     incremental,
-    encrypted,
     corrupt,
     fake_dip_store,
 };

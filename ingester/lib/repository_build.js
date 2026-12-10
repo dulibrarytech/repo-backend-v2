@@ -25,7 +25,6 @@
 
 const { ValidationError } = require('../../libs/errors');
 const display_envelope = require('../../libs/display_envelope');
-const { is_pdf_path } = require('../../libs/pdf_pages');
 
 /*
  * Given the METS-parsed file list (from ingester/libs/mets.parse_mets)
@@ -167,11 +166,6 @@ function pick_master(parts) {
     return sorted[0];
 }
 
-function pick_pdf_part(parts) {
-    if (!Array.isArray(parts)) return null;
-    return pick_master(parts.filter((p) => p && is_pdf_path(p.object)));
-}
-
 /*
  * Build the tbl_objects row. `queue_row` is the ingest_queue row,
  * `metadata` is the AS snapshot (already validated), `parts` is the
@@ -292,7 +286,6 @@ module.exports = {
     enrich_parts,
     attach_kaltura_ids,
     pick_master,
-    pick_pdf_part,
     build_object_row,
     _compute_is_compound: compute_is_compound,
     _extract_note: extract_note,

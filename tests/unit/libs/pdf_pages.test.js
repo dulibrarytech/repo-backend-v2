@@ -42,6 +42,20 @@ describe('libs/pdf_pages', () => {
         });
     });
 
+    describe('only_pdf', () => {
+        it('returns the one PDF path, ignoring other files and repeats', () => {
+            expect(
+                pdf_pages.only_pdf(['a/u1-cover.tif', 'a/u2-report.pdf', null, 'a/u2-report.pdf'])
+            ).toBe('a/u2-report.pdf');
+        });
+
+        it('returns null when there is no PDF or more than one', () => {
+            expect(pdf_pages.only_pdf([])).toBeNull();
+            expect(pdf_pages.only_pdf(['a/u1-cover.tif', undefined])).toBeNull();
+            expect(pdf_pages.only_pdf(['a/u1-a.pdf', 'a/u2-b.PDF'])).toBeNull();
+        });
+    });
+
     describe('count', () => {
         it.each([
             ['a classic xref table', () => fx.classic(7, { pad_bytes: MB }), 7],
@@ -85,13 +99,6 @@ describe('libs/pdf_pages', () => {
             await pdf_pages.count(PATH, { dip_store: store });
             expect(store.calls.head[0].signal.aborted).toBe(true);
             expect(store.calls.ranges.every((c) => c.signal.aborted)).toBe(true);
-        });
-
-        it('reports ENCRYPTED for a password-protected file', async () => {
-            const res = await pdf_pages.count(PATH, {
-                dip_store: fx.fake_dip_store(fx.encrypted(3)),
-            });
-            expect(res).toMatchObject({ pages: null, status: 'ENCRYPTED' });
         });
 
         it('reports PARSE_ERROR for a file that is not a readable PDF', async () => {
@@ -179,41 +186,6 @@ describe('libs/pdf_pages', () => {
             const res = await pdf_pages.count(PATH, { dip_store: store, timeout_ms: 100 });
             expect(res).toEqual({ pages: null, bytes_read: 0, status: 'TIMEOUT' });
             expect(store.calls.head[0].signal.aborted).toBe(true);
-        });
-
-        it('stops when the caller aborts', async () => {
-            const controller = new AbortController();
-            const store = fx.fake_dip_store(fx.classic(3, { pad_bytes: 200000 }), {
-                delay_ms: 30000,
-            });
-            const get_range = store.get_range.bind(store);
-            store.get_range = (...args) => {
-                queueMicrotask(() => controller.abort());
-                return get_range(...args);
-            };
-            const res = await pdf_pages.count(PATH, {
-                dip_store: store,
-                signal: controller.signal,
-            });
-            expect(res).toEqual({ pages: null, bytes_read: 0, status: 'ABORTED' });
-            expect(store.calls.ranges.every((c) => c.signal.aborted)).toBe(true);
-        });
-
-        it('returns ABORTED without reading when the caller has already aborted', async () => {
-            const store = fx.fake_dip_store(fx.classic(3));
-            const res = await pdf_pages.count(PATH, {
-                dip_store: store,
-                signal: AbortSignal.abort(),
-            });
-            expect(res).toEqual({ pages: null, bytes_read: 0, status: 'ABORTED' });
-            expect(store.calls.head).toHaveLength(0);
-        });
-
-        it('returns NOT_PDF without reading for another file type', async () => {
-            const store = fx.fake_dip_store(fx.classic(3));
-            const res = await pdf_pages.count('aabb/objects/a.tif', { dip_store: store });
-            expect(res).toEqual({ pages: null, bytes_read: 0, status: 'NOT_PDF' });
-            expect(store.calls.head).toHaveLength(0);
         });
 
         it('returns NOT_CONFIGURED when the DIP store is not set up', async () => {

@@ -53,7 +53,7 @@ async function seed() {
             display_record: {
                 is_compound: true,
                 parts: [
-                    { title: 'p2.pdf', object: 'dip/objects/u4-p2.pdf' },
+                    { title: 'p2.tif', object: 'dip/objects/u4-p2.tif' },
                     { title: 'p1.pdf', object: 'dip/objects/u3-p1.pdf' },
                 ],
             },

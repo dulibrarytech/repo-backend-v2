@@ -22,8 +22,8 @@ async function main() {
             verbosity: pdf.VerbosityLevel.ERRORS,
         }).promise;
         parentPort.postMessage({ type: 'pages', pages: doc.numPages });
-    } catch (err) {
-        parentPort.postMessage({ type: 'failed', name: err && err.name });
+    } catch {
+        parentPort.postMessage({ type: 'failed' });
     }
 }
 

@@ -57,7 +57,20 @@ describe('scripts/backfill_pdf_page_counts', () => {
             ...extra,
         });
 
-        it('takes the first PDF part by title, ahead of a master that is not a PDF', () => {
+        it('takes the only PDF part, ahead of a master that is not a PDF', () => {
+            const dr = {
+                object: 'dip/objects/u0-cover.tif',
+                display_record: {
+                    parts: [
+                        { title: 'cover.tif', object: 'dip/objects/u0-cover.tif' },
+                        { title: 'a.pdf', object: 'dip/objects/u1-a.pdf' },
+                    ],
+                },
+            };
+            expect(pdf_path_of(row(dr))).toBe('dip/objects/u1-a.pdf');
+        });
+
+        it('returns null for a record with more than one PDF', () => {
             const dr = {
                 object: 'dip/objects/u0-cover.tif',
                 display_record: {
@@ -68,7 +81,7 @@ describe('scripts/backfill_pdf_page_counts', () => {
                     ],
                 },
             };
-            expect(pdf_path_of(row(dr))).toBe('dip/objects/u1-a.pdf');
+            expect(pdf_path_of(row(dr))).toBeNull();
         });
 
         it('reads the DIP path from parts merged with the ASpace record', () => {
@@ -87,7 +100,7 @@ describe('scripts/backfill_pdf_page_counts', () => {
             expect(pdf_path_of(row(dr))).toBe('dip/objects/u1-report.pdf');
         });
 
-        it('falls back to the envelope object path, then the file_name column', () => {
+        it('takes the object path, which falls back to the file_name column', () => {
             expect(pdf_path_of(row({ object: 'dip/objects/u1-a.pdf', display_record: {} }))).toBe(
                 'dip/objects/u1-a.pdf'
             );

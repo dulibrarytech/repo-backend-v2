@@ -286,9 +286,9 @@ async function run(row, deps = {}) {
         return { ok: false, reason: 'build_object_row_failed' };
     }
 
-    const pdf_part = builder.pick_pdf_part(parts);
-    const pdf_page_count = pdf_part
-        ? await _count_pdf_pages_safely(pdf_pages, row, pdf_part.object, dip_copy_enabled, signal)
+    const pdf_path = pdf_pages_default.only_pdf(parts.map((p) => p && p.object));
+    const pdf_page_count = pdf_path
+        ? await _count_pdf_pages_safely(pdf_pages, row, pdf_path, dip_copy_enabled)
         : null;
     if (pdf_page_count && pdf_page_count.status === 'OK') {
         object_row.pdf_page_count = pdf_page_count.pages;
@@ -487,11 +487,11 @@ async function run(row, deps = {}) {
     };
 }
 
-async function _count_pdf_pages_safely(pdf_pages, row, path, dip_copy_enabled, signal) {
+async function _count_pdf_pages_safely(pdf_pages, row, path, dip_copy_enabled) {
     if (!dip_copy_enabled) return { skipped: 'dip_copy_disabled', path };
     let result;
     try {
-        result = await pdf_pages.count(path, { signal });
+        result = await pdf_pages.count(path);
     } catch (err) {
         result = { pages: null, bytes_read: 0, status: 'ERROR', error: err.message };
     }

@@ -903,6 +903,17 @@ describe('ingester/stages/repository', () => {
                 .replace('objects/thing.tif', 'objects/thing.pdf');
         }
 
+        function two_pdf_mets() {
+            const xml = pdf_mets();
+            const amd = xml.match(/<mets:amdSec>[\s\S]*<\/mets:amdSec>/)[0];
+            return xml
+                .replace(amd, `${amd}\n  ${amd}`)
+                .replace(
+                    '</mets:file>',
+                    '</mets:file>\n    <mets:file ID="file-bbb-222">\n      <mets:FLocat xlink:href="objects/other.pdf" />\n    </mets:file>'
+                );
+        }
+
         function seed_pdf_row() {
             return seed_row({
                 metadata: JSON.stringify({
@@ -933,17 +944,18 @@ describe('ingester/stages/repository', () => {
             return JSON.parse(event.payload);
         }
 
-        function run_with(row, mets_xml, pdf_pages) {
+        function run_with(row, mets_xml, pdf_pages, extra = {}) {
             return stage.run(row, {
                 dip_store: make_duracloud({ mets_xml }),
                 duracloud: make_duracloud({ mets_xml }),
                 handles: make_handles(),
                 model,
                 pdf_pages,
+                ...extra,
             });
         }
 
-        it('with DIP_COPY_ENABLED, counts the master PDF and stores the count', async () => {
+        it('with DIP_COPY_ENABLED, counts the PDF and stores the count', async () => {
             await with_dip_copy(async () => {
                 const row = await seed_pdf_row();
                 const pdf_pages = {
@@ -952,7 +964,7 @@ describe('ingester/stages/repository', () => {
                 const out = await run_with(row, pdf_mets(), pdf_pages);
                 expect(out.ok).toBe(true);
                 expect(pdf_pages.count).toHaveBeenCalledTimes(1);
-                expect(pdf_pages.count.mock.calls[0][0]).toBe(PDF_PATH);
+                expect(pdf_pages.count.mock.calls[0]).toEqual([PDF_PATH]);
 
                 const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
                 expect(obj.pdf_page_count).toBe(12);
@@ -962,6 +974,41 @@ describe('ingester/stages/repository', () => {
                     status: 'OK',
                     path: PDF_PATH,
                 });
+            });
+        });
+
+        it('with DIP_COPY_ENABLED, a Stop during the count lets it finish and keeps the count', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_pdf_row();
+                const controller = new AbortController();
+                const pdf_pages = {
+                    count: vi.fn(async () => {
+                        controller.abort();
+                        return { pages: 12, bytes_read: 70000, status: 'OK' };
+                    }),
+                };
+                const out = await run_with(row, pdf_mets(), pdf_pages, {
+                    signal: controller.signal,
+                });
+                expect(out.ok).toBe(true);
+                expect(pdf_pages.count.mock.calls[0]).toEqual([PDF_PATH]);
+
+                const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+                expect(obj.pdf_page_count).toBe(12);
+            });
+        });
+
+        it('with DIP_COPY_ENABLED, does not count an object with more than one PDF', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_pdf_row();
+                const pdf_pages = { count: vi.fn() };
+                const out = await run_with(row, two_pdf_mets(), pdf_pages);
+                expect(out.ok).toBe(true);
+                expect(pdf_pages.count).not.toHaveBeenCalled();
+
+                const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+                expect(obj.pdf_page_count).toBeNull();
+                expect('pdf_page_count' in (await complete_payload(row))).toBe(false);
             });
         });
 

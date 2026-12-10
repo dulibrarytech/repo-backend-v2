@@ -5,7 +5,6 @@ const { db, destroy_all } = require('../config/db');
 const tables = require('../config/db_tables');
 const dip_store_default = require('../libs/dip_store');
 const pdf_pages_default = require('../libs/pdf_pages');
-const display_envelope = require('../libs/display_envelope');
 const { parse_display_record } = require('../libs/object_projection');
 const { project_for_index } = require('../libs/elasticsearch');
 
@@ -63,13 +62,7 @@ function pdf_path_of(row) {
         doc.display_record && Array.isArray(doc.display_record.parts)
             ? doc.display_record.parts
             : [];
-    const part = display_envelope.pick_master_part(
-        parts.filter((p) => p && pdf_pages_default.is_pdf_path(p.object))
-    );
-    if (part) return part.object;
-    if (pdf_pages_default.is_pdf_path(doc.object)) return doc.object;
-    if (pdf_pages_default.is_pdf_path(row.file_name)) return row.file_name;
-    return null;
+    return pdf_pages_default.only_pdf([...parts.map((p) => p && p.object), doc.object]);
 }
 
 function select_candidates({ pids, limit }) {
