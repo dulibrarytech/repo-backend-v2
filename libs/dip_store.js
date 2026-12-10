@@ -271,8 +271,9 @@ async function key_exists(bucket, key, signal, s3) {
  * HTTP errors become statuses (a 403 confirmed as missing becomes 404);
  * a timeout, an abort, a transport failure or an undecodable 2xx throw.
  */
-async function send_one(kind, bucket, key, dl, signal, s3) {
+async function send_one(kind, bucket, key, dl, signal, s3, range) {
     const input = { Bucket: bucket, Key: key };
+    if (range) input.Range = range;
     const command = kind === 'head' ? new HeadObjectCommand(input) : new GetObjectCommand(input);
     try {
         const out = await s3.send(command, { abortSignal: dl.signal });
@@ -296,7 +297,7 @@ async function send_one(kind, bucket, key, dl, signal, s3) {
 }
 
 // A request under its deadline; `dl` is returned so fetch_text can re-arm it.
-async function request(kind, path, { signal, s3 } = {}) {
+async function request(kind, path, { signal, s3, range } = {}) {
     if (!is_configured()) {
         throw new UpstreamError('DIP store is not configured');
     }
@@ -304,7 +305,7 @@ async function request(kind, path, { signal, s3 } = {}) {
     const key = key_for(path);
     const dl = deadline(signal, cfg().timeout_ms);
     try {
-        return { res: await send_one(kind, bucket, key, dl, signal, s3 || client()), dl };
+        return { res: await send_one(kind, bucket, key, dl, signal, s3 || client(), range), dl };
     } finally {
         dl.clear();
     }
@@ -407,6 +408,36 @@ async function fetch_text(path, { signal } = {}) {
     }
 }
 
+async function get_range(path, start, end, { signal, s3 } = {}) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+        throw new ValidationError('A byte range needs integers 0 <= start < end');
+    }
+    const { res, dl } = await request('get', path, {
+        signal,
+        s3,
+        range: `bytes=${start}-${end - 1}`,
+    });
+    if (res.status === 200) {
+        if (res.data && typeof res.data.destroy === 'function') res.data.destroy();
+        log.warn({ event: 'dip_store_range_ignored', path, start, end });
+        throw new UpstreamError('DIP store ignored the byte range');
+    }
+    if (res.status !== 206 || !res.data) {
+        return { status: res.status, data: null, headers: res.headers };
+    }
+    dl.arm();
+    try {
+        const data = await res.data.transformToByteArray();
+        return { status: 206, data, headers: res.headers };
+    } catch (err) {
+        throw_if_ended(dl, signal, 'read', path);
+        log.warn({ event: 'dip_store_range_read_failed', path, err: err.message });
+        throw new UpstreamError(`DIP store read failed: ${err.message}`);
+    } finally {
+        dl.clear();
+    }
+}
+
 /*
  * Services Health probe: list one key under the prefix and HEAD it, so
  * a green card means the key can list and read. An empty folder is
@@ -457,6 +488,7 @@ module.exports = {
     get_stream,
     pipe_to,
     fetch_text,
+    get_range,
     ping,
     create_client,
     MAX_SOCKETS,

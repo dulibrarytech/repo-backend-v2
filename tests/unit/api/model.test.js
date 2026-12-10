@@ -245,6 +245,19 @@ describe('api/model — project_to_public', () => {
         );
     });
 
+    it('surfaces pdf_page_count only when present', () => {
+        const counted = { ...doc, pdf_page_count: 12 };
+        expect(
+            model_module.project_to_public(counted, 'list', make_thumbnail_url).pdf_page_count
+        ).toBe(12);
+        expect(
+            model_module.project_to_public(counted, 'detail', make_thumbnail_url).pdf_page_count
+        ).toBe(12);
+        expect(
+            'pdf_page_count' in model_module.project_to_public(doc, 'list', make_thumbnail_url)
+        ).toBe(false);
+    });
+
     it('handles the stripped collection shape (no object-only fields)', () => {
         const coll = {
             pid: 'c1',

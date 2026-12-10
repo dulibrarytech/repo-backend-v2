@@ -28,6 +28,7 @@ const ENV = {
 };
 
 const FOLDER = '0000/f75f/3cf8/4b3d/b494/e0ec/2017/2508/pkg-uuid_U158.03.0157.00096';
+const RANGE_BODY = Buffer.from('0123456789abcdefghij');
 
 function s3_error(status, name) {
     return Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
@@ -193,15 +194,39 @@ describe('libs/dip_store', () => {
     describe('real SDK client against local servers', () => {
         let server;
         let requests;
+        let ranges;
         let connections;
 
         beforeEach(async () => {
             requests = [];
+            ranges = [];
             connections = () =>
                 new Promise((resolve) => server.getConnections((e, n) => resolve(n)));
             server = http.createServer((req, res) => {
                 requests.push(req.url);
+                ranges.push(req.headers.range);
                 if (req.url.includes('/silent/')) return; // never answers
+                if (req.url.includes('/range/')) {
+                    const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+                    const start = Number(m[1]);
+                    const end = Number(m[2]);
+                    res.writeHead(206, {
+                        'Content-Type': 'application/pdf',
+                        'Content-Length': String(end - start + 1),
+                        'Content-Range': `bytes ${start}-${end}/${RANGE_BODY.length}`,
+                    });
+                    res.end(RANGE_BODY.subarray(start, end + 1));
+                    return;
+                }
+                if (req.url.includes('/stall-range/')) {
+                    res.writeHead(206, {
+                        'Content-Type': 'application/pdf',
+                        'Content-Length': '1000',
+                        'Content-Range': 'bytes 0-999/5000',
+                    });
+                    res.write('x'.repeat(100));
+                    return;
+                }
                 if (req.url.includes('/stall/')) {
                     // Headers and part of the body, then nothing.
                     res.writeHead(200, { 'Content-Type': 'text/xml', 'Content-Length': '1000' });
@@ -273,6 +298,31 @@ describe('libs/dip_store', () => {
             const res = await dip_store.fetch_text(`${FOLDER}/METS.x.xml`);
             expect(res).toMatchObject({ status: 200, data: '<mets/>' });
         });
+
+        it('reads a byte range with a Range header', async () => {
+            const res = await dip_store.get_range(`${FOLDER}/range/a.pdf`, 2, 6);
+            expect(res.status).toBe(206);
+            expect(Buffer.from(res.data).toString()).toBe('2345');
+            expect(ranges).toEqual(['bytes=2-5']);
+        });
+
+        it('fails a range read the store answers in full, and releases its connection', async () => {
+            await expect(dip_store.get_range(`${FOLDER}/METS.x.xml`, 0, 3)).rejects.toThrow(
+                /ignored the byte range/
+            );
+            for (let i = 0; i < 20 && (await connections()) > 0; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            expect(await connections()).toBe(0);
+        }, 10000);
+
+        it('fails a range read whose body stalls after the headers', async () => {
+            const started = Date.now();
+            await expect(
+                dip_store.get_range(`${FOLDER}/stall-range/a.pdf`, 0, 1000)
+            ).rejects.toThrow(/read timed out after 300 ms/);
+            expect(Date.now() - started).toBeLessThan(1500);
+        }, 10000);
     });
 
     describe('head', () => {
@@ -540,6 +590,91 @@ describe('libs/dip_store', () => {
             await expect(dip_store.fetch_text(`${FOLDER}/METS.x.xml`)).rejects.toThrow(
                 /DIP store read failed/
             );
+        });
+    });
+
+    describe('get_range', () => {
+        function bytes_of(data) {
+            const stream = Readable.from([Buffer.from(data)]);
+            stream.transformToByteArray = async () => new Uint8Array(Buffer.from(data));
+            return stream;
+        }
+
+        it('asks for the inclusive byte range and returns the bytes on a 206', async () => {
+            const client = fake_client({
+                GetObjectCommand: () => ({
+                    $metadata: { httpStatusCode: 206 },
+                    Body: bytes_of('%PDF'),
+                    ContentLength: 4,
+                }),
+            });
+            dip_store._set_client(client);
+            const res = await dip_store.get_range(`${FOLDER}/objects/a.pdf`, 0, 4);
+            expect(res.status).toBe(206);
+            expect(Buffer.from(res.data).toString()).toBe('%PDF');
+            expect(res.headers['content-length']).toBe('4');
+            expect(client.calls[0].input).toMatchObject({
+                Key: `dip-store/${FOLDER}/objects/a.pdf`,
+                Range: 'bytes=0-3',
+            });
+        });
+
+        it('returns the status with no data when the file is missing', async () => {
+            dip_store._set_client(
+                fake_client({
+                    GetObjectCommand: () => {
+                        throw s3_error(404, 'NoSuchKey');
+                    },
+                })
+            );
+            expect(await dip_store.get_range(`${FOLDER}/objects/a.pdf`, 0, 4)).toEqual({
+                status: 404,
+                data: null,
+                headers: {},
+            });
+        });
+
+        it('throws UpstreamError and drops the body when the range is ignored', async () => {
+            const body = bytes_of('the whole file');
+            dip_store._set_client(
+                fake_client({
+                    GetObjectCommand: () => ({ $metadata: { httpStatusCode: 200 }, Body: body }),
+                })
+            );
+            await expect(dip_store.get_range(`${FOLDER}/objects/a.pdf`, 0, 4)).rejects.toThrow(
+                UpstreamError
+            );
+            expect(body.destroyed).toBe(true);
+        });
+
+        it('throws UpstreamError when the body read fails', async () => {
+            const body = bytes_of('');
+            body.transformToByteArray = async () => {
+                throw new Error('socket hang up');
+            };
+            dip_store._set_client(
+                fake_client({
+                    GetObjectCommand: () => ({ $metadata: { httpStatusCode: 206 }, Body: body }),
+                })
+            );
+            await expect(dip_store.get_range(`${FOLDER}/objects/a.pdf`, 0, 4)).rejects.toThrow(
+                /read failed: socket hang up/
+            );
+        });
+
+        it.each([
+            [-1, 4],
+            [4, 4],
+            [5, 4],
+            [0.5, 4],
+            [0, '4'],
+        ])('rejects the range %s..%s before asking the store', async (start, end) => {
+            const client = fake_client({});
+            dip_store._set_client(client);
+            await expect(
+                dip_store.get_range(`${FOLDER}/objects/a.pdf`, start, end)
+            ).rejects.toBeInstanceOf(ValidationError);
+            expect(client.calls).toHaveLength(0);
         });
     });
 

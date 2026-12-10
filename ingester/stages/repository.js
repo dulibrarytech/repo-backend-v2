@@ -38,6 +38,7 @@
 
 const duracloud_default = require('../../libs/duracloud');
 const dip_store_default = require('../../libs/dip_store');
+const pdf_pages_default = require('../../libs/pdf_pages');
 const handles_default = require('../../libs/handles');
 const qa_service_default = require('../libs/qa_service');
 const mets_module = require('../libs/mets');
@@ -82,6 +83,7 @@ async function run(row, deps = {}) {
     const kaltura_model = deps.kaltura_model || kaltura_model_default;
     const convert_model = deps.convert_model || convert_model_default;
     const aspace_links_model = deps.aspace_links_model || aspace_links_model_default;
+    const pdf_pages = deps.pdf_pages || pdf_pages_default;
     const signal = deps.signal;
 
     if (!row.sip_uuid || row.sip_uuid === 'PENDING') {
@@ -284,6 +286,14 @@ async function run(row, deps = {}) {
         return { ok: false, reason: 'build_object_row_failed' };
     }
 
+    const pdf_path = pdf_pages_default.only_pdf(parts.map((p) => p && p.object));
+    const pdf_page_count = pdf_path
+        ? await _count_pdf_pages_safely(pdf_pages, row, pdf_path, dip_copy_enabled)
+        : null;
+    if (pdf_page_count && pdf_page_count.status === 'OK') {
+        object_row.pdf_page_count = pdf_page_count.pages;
+    }
+
     try {
         await repo._insert(object_row);
     } catch (err) {
@@ -424,6 +434,7 @@ async function run(row, deps = {}) {
                 is_compound: object_row.is_compound === 1,
                 sftp_cleanup,
                 move_to_ingested: archive_to_ingested,
+                ...(pdf_page_count ? { pdf_page_count } : {}),
             },
         }
     );
@@ -474,6 +485,20 @@ async function run(row, deps = {}) {
         move_to_ingested: archive_to_ingested,
         aip_store_handoff: Boolean(aip_store_cfg && aip_store_cfg.enabled),
     };
+}
+
+async function _count_pdf_pages_safely(pdf_pages, row, path, dip_copy_enabled) {
+    if (!dip_copy_enabled) return { skipped: 'dip_copy_disabled', path };
+    let result;
+    try {
+        result = await pdf_pages.count(path);
+    } catch (err) {
+        result = { pages: null, bytes_read: 0, status: 'ERROR', error: err.message };
+    }
+    if (result.status !== 'OK') {
+        log.warn({ event: 'pdf_page_count_failed', queue_id: row.id, path, status: result.status });
+    }
+    return { ...result, path };
 }
 
 /*
