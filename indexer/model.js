@@ -55,6 +55,7 @@ const WORKER_FIELDS = [
     'file_name',
     'transcript',
     'transcript_search',
+    'pdf_page_count',
 ];
 
 function require_pid(pid) {

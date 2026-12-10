@@ -75,6 +75,12 @@ describe('indexer/model — DB integration', () => {
              */
             expect(claimed.transcript).toBe('spoken words');
         });
+
+        it('selects pdf_page_count for the projection', async () => {
+            await db_helper.seed_object({ is_updated: 1, pdf_page_count: 12 });
+            const [claimed] = await model.claim_dirty(1);
+            expect(claimed.pdf_page_count).toBe(12);
+        });
     });
 
     describe('mark_indexed / mark_deindexed', () => {

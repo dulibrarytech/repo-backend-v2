@@ -894,6 +894,144 @@ describe('ingester/stages/repository', () => {
      * --- archive_to_wasabi failure job (003-ingested retirement, ---
      * --- phase 1) — loud surfacing in Job History                 ---
      */
+    describe('PDF page count', () => {
+        const PDF_PATH = 'aabb/folder-A/objects/aaa-111-thing.pdf';
+
+        function pdf_mets() {
+            return happy_mets()
+                .replace('image/tiff', 'application/pdf')
+                .replace('objects/thing.tif', 'objects/thing.pdf');
+        }
+
+        function seed_pdf_row() {
+            return seed_row({
+                metadata: JSON.stringify({
+                    title: 'A Report',
+                    notes: [],
+                    parts: [{ type: 'application/pdf', title: 'thing.pdf' }],
+                }),
+            });
+        }
+
+        async function with_dip_copy(fn) {
+            const app_config = require('../../../config/app');
+            process.env.DIP_COPY_ENABLED = 'true';
+            app_config._reset();
+            try {
+                return await fn();
+            } finally {
+                delete process.env.DIP_COPY_ENABLED;
+                app_config._reset();
+            }
+        }
+
+        async function complete_payload(row) {
+            const [event] = await db_queue()(tables.ingest_events).where({
+                queue_id: row.id,
+                to_state: 'COMPLETE',
+            });
+            return JSON.parse(event.payload);
+        }
+
+        function run_with(row, mets_xml, pdf_pages) {
+            return stage.run(row, {
+                dip_store: make_duracloud({ mets_xml }),
+                duracloud: make_duracloud({ mets_xml }),
+                handles: make_handles(),
+                model,
+                pdf_pages,
+            });
+        }
+
+        it('with DIP_COPY_ENABLED, counts the master PDF and stores the count', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_pdf_row();
+                const pdf_pages = {
+                    count: vi.fn(async () => ({ pages: 12, bytes_read: 70000, status: 'OK' })),
+                };
+                const out = await run_with(row, pdf_mets(), pdf_pages);
+                expect(out.ok).toBe(true);
+                expect(pdf_pages.count).toHaveBeenCalledTimes(1);
+                expect(pdf_pages.count.mock.calls[0][0]).toBe(PDF_PATH);
+
+                const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+                expect(obj.pdf_page_count).toBe(12);
+                expect((await complete_payload(row)).pdf_page_count).toEqual({
+                    pages: 12,
+                    bytes_read: 70000,
+                    status: 'OK',
+                    path: PDF_PATH,
+                });
+            });
+        });
+
+        it('with DIP_COPY_ENABLED, a failed count leaves the column empty and still completes', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_pdf_row();
+                const pdf_pages = {
+                    count: vi.fn(async () => ({ pages: null, bytes_read: 0, status: 'NOT_FOUND' })),
+                };
+                const out = await run_with(row, pdf_mets(), pdf_pages);
+                expect(out.ok).toBe(true);
+
+                const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+                expect(obj.pdf_page_count).toBeNull();
+                const fresh = await db_queue()(tables.ingest_queue).where({ id: row.id }).first();
+                expect(fresh.pipeline_state).toBe('COMPLETE');
+                expect((await complete_payload(row)).pdf_page_count).toMatchObject({
+                    status: 'NOT_FOUND',
+                    path: PDF_PATH,
+                });
+            });
+        });
+
+        it('with DIP_COPY_ENABLED, a count that throws is recorded and the ingest completes', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_pdf_row();
+                const pdf_pages = {
+                    count: vi.fn(async () => {
+                        throw new Error('worker exploded');
+                    }),
+                };
+                const out = await run_with(row, pdf_mets(), pdf_pages);
+                expect(out.ok).toBe(true);
+
+                const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+                expect(obj.pdf_page_count).toBeNull();
+                expect((await complete_payload(row)).pdf_page_count).toMatchObject({
+                    status: 'ERROR',
+                    error: 'worker exploded',
+                });
+            });
+        });
+
+        it('without DIP_COPY_ENABLED, skips the count and says why', async () => {
+            const row = await seed_pdf_row();
+            const pdf_pages = { count: vi.fn() };
+            const out = await run_with(row, pdf_mets(), pdf_pages);
+            expect(out.ok).toBe(true);
+            expect(pdf_pages.count).not.toHaveBeenCalled();
+
+            const obj = await db()(tables.objects).where({ pid: row.sip_uuid }).first();
+            expect(obj.pdf_page_count).toBeNull();
+            expect((await complete_payload(row)).pdf_page_count).toEqual({
+                skipped: 'dip_copy_disabled',
+                path: PDF_PATH,
+            });
+        });
+
+        it('does not count an object without a PDF', async () => {
+            await with_dip_copy(async () => {
+                const row = await seed_row();
+                const pdf_pages = { count: vi.fn() };
+                const out = await run_with(row, happy_mets(), pdf_pages);
+                expect(out.ok).toBe(true);
+                expect(pdf_pages.count).not.toHaveBeenCalled();
+                expect('pdf_page_count' in (await complete_payload(row))).toBe(false);
+            });
+        });
+    });
+
     describe('archive_to_wasabi failure job', () => {
         function make_jobs() {
             const calls = [];

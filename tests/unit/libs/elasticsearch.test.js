@@ -523,6 +523,26 @@ describe('libs/elasticsearch', () => {
             ).toBe('1_part');
         });
 
+        it('projects pdf_page_count only when it is a positive integer', () => {
+            const o = { pid: 'p', object_type: 'object', mime_type: 'application/pdf' };
+            const project = (pdf_page_count) =>
+                es_module.project_for_index({ ...o, pdf_page_count }, { display_record: {} });
+            expect(project(12).pdf_page_count).toBe(12);
+            for (const value of [null, undefined, 0, -3, 1.5, '12']) {
+                expect('pdf_page_count' in project(value)).toBe(false);
+            }
+            expect(
+                'pdf_page_count' in
+                    es_module.project_for_index(
+                        { pid: 'c', object_type: 'collection', pdf_page_count: 3 },
+                        { display_record: {} }
+                    )
+            ).toBe(false);
+            expect(require('../../../libs/es_mappings.json').properties.pdf_page_count).toEqual({
+                type: 'long',
+            });
+        });
+
         it('falls back to row.file_name for the master object path', () => {
             const o = { pid: 'p', object_type: 'object', file_name: 'dip/objects/from-row.tif' };
             expect(

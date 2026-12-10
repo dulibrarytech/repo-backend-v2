@@ -69,6 +69,9 @@
     "is_published": {
       "type": "long"
     },
+    "pdf_page_count": {
+      "type": "long"
+    },
     "created": {
       "type": "date"
     },

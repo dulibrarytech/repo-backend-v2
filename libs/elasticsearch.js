@@ -235,6 +235,9 @@ function project_for_index(row, dr) {
         display_record,
     };
     if (entry_id) doc.entry_id = entry_id;
+    if (Number.isSafeInteger(row.pdf_page_count) && row.pdf_page_count > 0) {
+        doc.pdf_page_count = row.pdf_page_count;
+    }
     /*
      * Indexed under both names: the frontend displays object.transcript, and
      * its advanced search targets the `transcript` field.

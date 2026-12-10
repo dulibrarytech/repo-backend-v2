@@ -263,6 +263,7 @@ function project_to_public(doc, kind, make_thumbnail_url) {
     };
     // A/V objects carry a top-level Kaltura entry id; surface it when present.
     if (doc.entry_id) base.entry_id = doc.entry_id;
+    if (doc.pdf_page_count) base.pdf_page_count = doc.pdf_page_count;
     if (kind === 'detail') {
         /*
          * The raw ArchivesSpace record, so consumers can render rich record
